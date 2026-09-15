@@ -26,28 +26,35 @@ int main(int argc, char *argv[]){
         return 1;
     }
 
-    PMIX_INFO_CREATE(info, 1);
-    PMIX_INFO_LOAD(&info[0], "test", "test", PMIX_STRING);
+    uint64_t one = 1;
+    PMIX_INFO_CREATE(info, 3);
+    PMIX_INFO_LOAD(&info[0], PMIX_ALLOC_REQ_ID, "test", PMIX_STRING);
+    PMIX_INFO_LOAD(&info[1], PMIX_ALLOC_NUM_NODES, &one, PMIX_UINT64);
+    PMIX_INFO_LOAD(&info[2], PMIX_ALLOC_NUM_CPUS, &one, PMIX_UINT64);
     printf("Client ns %s rank %d sending allocation request to PMIx server\n", myproc.nspace, myproc.rank);
     if (PMIX_SUCCESS
-        != (rc = PMIx_Allocation_request(PMIX_ALLOC_NEW, info, 1, &results, &nresults))) {
-        fprintf(stderr, "Client ns %s rank %d: PMIx_Allocation_request_nb failed: %d\n",
+        != (rc = PMIx_Allocation_request(PMIX_ALLOC_NEW, info, 3, &results, &nresults))) {
+        fprintf(stderr, "Client ns %s rank %d: PMIx_Allocation_request_nb returned: %d\n",
                 myproc.nspace, myproc.rank, rc);
-        PMIX_INFO_FREE(info, 1);
-        return 1;
+        PMIX_INFO_FREE(info, 3);
+        return 0;
     }
     for(int n = 0; n < nresults; n++){
         if(results[n].value.type == PMIX_STRING){
             printf("Client recevived allocation result[%d] %s -> %s\n", n, results[n].key, results[n].value.data.string);
         }
     }
-    PMIX_INFO_FREE(info, 1);
+    PMIX_INFO_FREE(info, 3);
+    if(0 < nresults){
+        PMIX_INFO_FREE(results, nresults);
+    }
 
     if (PMIX_SUCCESS != (rc = PMIx_Finalize(NULL, 0))){
         fprintf(stderr, "Error in PMIx_Finalize: %d\n", rc);
         return 1;
     }
-
+    fprintf(stderr, "Done\n");
+    fflush(NULL);
     return 0;
 }
 

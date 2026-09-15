@@ -42,6 +42,18 @@ struct alloc_caddy_t {
     void *cbdata;
 };
 
+#define REALLOC     0
+#define CANCEL      1
+
+#define SUCCESS     0
+#define DENY        1
+#define CANCELED    2
+
+#define FLUX_ALLOC_PMIX_STATUS(status) \
+    ((status) == SUCCESS   ? PMIX_SUCCESS : \
+     (status) == CANCELED  ? PMIX_ERR_ALLOC_CANCELED : \
+                           PMIX_ERROR)
+
 /* This is for the benefit of server callbacks that don't have
  * a way to be passed a user-supplied opaque pointer.
  */
@@ -55,9 +67,164 @@ void pmix_release_cbfunc (void *data){
     free(alloc_caddy);
 }
 
+
+/* PMIx flux conversion */
+flux_future_t * flux_convert_pmix_alloc(pmix_alloc_directive_t directive, const char *nspace, pmix_info_t *info, size_t ninfo){
+    int flux_directive;
+    uint64_t num_nodes = 1;
+    uint64_t num_cpus = 1;
+    char spec_key[16];
+    char *ref_id = NULL;
+
+    json_t *jobspec;
+    json_t *resources;
+    json_t *node;
+    json_t *slot;
+    json_t *core;
+    json_t *tasks;
+    json_t *task;
+    json_t *command;
+    json_t *count;
+
+    flux_future_t *f;
+
+
+    /* Convert the directive */
+    if(directive == PMIX_ALLOC_REQ_CANCEL){
+        flux_directive = CANCEL;
+    }else if(directive == PMIX_ALLOC_EXTEND || directive == PMIX_ALLOC_NEW){
+        flux_directive = REALLOC;
+        strcpy(spec_key, "spec_add");
+    }else if(directive == PMIX_ALLOC_RELEASE){
+        flux_directive = REALLOC;
+        strcpy(spec_key, "spec_sub");
+    }else{
+        return NULL;
+    }
+
+    for(size_t i = 0; i < ninfo; i++){
+        if(PMIX_CHECK_KEY(&info[i], PMIX_ALLOC_NUM_NODES )){
+            num_nodes = info[i].value.data.uint64;
+        }else if (PMIX_CHECK_KEY(&info[i], PMIX_ALLOC_NUM_CPUS)){
+            num_cpus = info[i].value.data.uint64;
+        }else if (PMIX_CHECK_KEY(&info[i], PMIX_ALLOC_REQ_ID)){
+            ref_id = strdup(info[i].value.data.string);
+        }
+    }
+
+    if(!ref_id) ref_id = strdup("dummy_id");
+
+    jobspec = json_object();
+
+    /* version */
+    json_object_set_new(jobspec, "version", json_integer(1));
+
+    /* resources */
+    resources = json_array();
+
+    node = json_object();
+    json_object_set_new(node, "type", json_string("node"));
+    json_object_set_new(node, "count", json_integer(num_nodes));
+
+    slot = json_object();
+    json_object_set_new(slot, "type", json_string("slot"));
+    json_object_set_new(slot, "count", json_integer(1));
+    json_object_set_new(slot, "label", json_string("task"));
+
+    core = json_object();
+    json_object_set_new(core, "type", json_string("core"));
+    json_object_set_new(core, "count", json_integer(num_cpus));
+
+    json_t *slot_with = json_array();
+    json_array_append_new(slot_with, core);
+    json_object_set_new(slot, "with", slot_with);
+
+    json_t *node_with = json_array();
+    json_array_append_new(node_with, slot);
+    json_object_set_new(node, "with", node_with);
+
+    json_array_append_new(resources, node);
+    json_object_set_new(jobspec, "resources", resources);
+
+    /* attributes */
+    json_object_set_new(jobspec, "attributes", json_object());
+
+    /* tasks */
+    tasks = json_array();
+
+    task = json_object();
+
+    command = json_array();
+    json_array_append_new(command, json_string("/bin/true"));
+    json_object_set_new(task, "command", command);
+
+    json_object_set_new(task, "slot", json_string("task"));
+
+    count = json_object();
+    json_object_set_new(count, "per_slot", json_integer(1));
+    json_object_set_new(task, "count", count);
+
+    json_array_append_new(tasks, task);
+    json_object_set_new(jobspec, "tasks", tasks);
+
+
+
+    
+    f = flux_shell_rpc_pack (global_alloc_ctx->shell,
+                             "dyn_alloc_request",
+                             0,
+                             0,
+                             "{s:i s:s s:i s:i s:o}",
+                             "target", 0,
+                             "alloc_ref_id", ref_id,
+                             "resource_ref_id", 1,
+                             "directive", flux_directive,
+                             spec_key, jobspec);
+
+    free(ref_id);
+    json_decref(jobspec);
+
+    return f;
+}
+
+/* recives RESPONSE for dynamic allocation request from shell. 
+ * forwards RESPONSE to client 
+ */
+static void alloc_response_cb (flux_future_t *f, void *arg)
+{
+    struct alloc_caddy_t *alloc_caddy = (struct alloc_caddy_t *) arg;
+    int status;
+
+    shell_debug("received allocation response from shell");
+
+    /* TODO: DO whatever is necessary for LEVEL 'pmix_plugin' before 
+     * forwarding response to pmix_server W
+    */
+
+    
+    if (flux_rpc_get_unpack (f, "{s:i}", "type", &status) < 0){
+        shell_warn ("pmix-alloc request: %s", future_strerror (f, errno));
+    }
+    
+
+    alloc_caddy->results = NULL;
+    alloc_caddy->nresults = 0;
+    if(NULL != alloc_caddy->cbfunc){
+        shell_debug("calling back into PMIx server with alloc response");
+        alloc_caddy->cbfunc(FLUX_ALLOC_PMIX_STATUS(status),
+                            NULL,
+                            0,
+                            alloc_caddy->cbdata,
+                            pmix_release_cbfunc,
+                            (void *) alloc_caddy);
+    }else{
+        pmix_release_cbfunc((void *) alloc_caddy);
+    }
+    shell_debug("forwarded allocation response to client");
+}
+
 /* Receives REQUEST for dynamic allocation from pmix_server thread.
- * TODO: Forward REQUEST to shell
- * For now, we immediately send a RESPONSE back to the client
+ * Convert and forward REQUEST to shell.
  */
 static void alloc_shell_cb (const flux_msg_t *msg, void *arg)
 {
@@ -91,25 +258,31 @@ static void alloc_shell_cb (const flux_msg_t *msg, void *arg)
         return;
     }
 
-    /* TODO: Once flux shell supports dynamic allocations, forward to shell 0.
-     * For now, just echo back the provided attriutes to the client.
+    /* Send alloc request to rank 0 of shell.
+     * Response will be delivered to 
      */
+    flux_future_t *f;
     alloc_caddy = malloc(sizeof(struct alloc_caddy_t));
-    alloc_caddy->results = data;
-    alloc_caddy->nresults = ndata;
     alloc_caddy->cbfunc = cbfunc;
     alloc_caddy->cbdata = cbdata;
 
-    if(NULL != alloc_caddy->cbfunc){
-        shell_debug("calling back into PMIx server with alloc response");
-        alloc_caddy->cbfunc(PMIX_SUCCESS,
-                            alloc_caddy->results,
-                            alloc_caddy->nresults,
-                            alloc_caddy->cbdata,
-                            pmix_release_cbfunc,
-                            (void *) alloc_caddy);
+
+    if (!(f = flux_convert_pmix_alloc(directive, 
+                                    nspace, 
+                                    data,
+                                    ndata))
+        || flux_future_then (f,
+                             -1,
+                             alloc_response_cb,
+                             alloc_caddy) < 0) {
+        flux_future_destroy (f);
+        shell_warn ("error sending pmix-alloc request");
+        if (cbfunc)
+            cbfunc (PMIX_ERROR, NULL, 0, cbdata, NULL, NULL); // release the calling process
+        return;
     }
-    shell_debug("done handling allocation request from client %s:%d\n", nspace, rank);
+
+    shell_debug("forwarded allocation request to shell");
 }
 
 
