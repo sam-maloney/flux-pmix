@@ -19,6 +19,7 @@
 #include "config.h"
 #endif
 #include <jansson.h>
+#include <assert.h>
 #include <flux/core.h>
 #include <flux/shell.h>
 #include <pmix.h>
@@ -58,6 +59,85 @@ struct alloc_caddy_t {
  * a way to be passed a user-supplied opaque pointer.
  */
 static struct alloc *global_alloc_ctx;
+
+
+/* recives RELEASE response from shell. 
+ * Update PMIx nspace
+ */
+static void alloc_release_cb (flux_future_t *f, void *arg)
+{
+    int status;
+
+    shell_debug("received release response from shell");
+
+    /* TODO: DO whatever is necessary for LEVEL 'pmix_plugin' before 
+     * forwarding response to pmix_server W
+    */
+    if (flux_rpc_get_unpack (f, "{s:i}", "type", &status) < 0){
+        shell_warn ("pmix-alloc request: %s", future_strerror (f, errno));
+    }
+
+    shell_debug("forwarded release response to client");
+}
+
+
+/* Receives RELEASE event from pmix_server thread.
+ * Convert and forward RELEASE event to shell.
+ */
+static void release_shell_cb (const flux_msg_t *msg, void *arg)
+{
+    char *alloc_id = NULL;
+    json_t *R = NULL;
+    flux_future_t *f;
+
+    shell_debug("handling release event");
+
+    if(0 > flux_msg_unpack (msg,
+                         "{s:s s:O}",
+                         "alloc_id", &alloc_id,
+                         "resources", &R)){
+        shell_warn ("error unpacking interthread alloc_upcall message");
+        return;
+    }
+
+    /* Send alloc request to rank 0 of shell.
+     * Response will be delivered to 
+     */
+    
+    if (!(f = flux_shell_rpc_pack (global_alloc_ctx->shell,
+                            "release",
+                            0,
+                            0,
+                            "{s:s s:O}",
+                            "alloc_id", alloc_id,
+                            "resources", R))
+        || flux_future_then (f,
+                             -1,
+                             alloc_release_cb,
+                             NULL) < 0) {
+        flux_future_destroy (f);
+        shell_warn ("error sending release request");
+        return;
+    }
+
+    shell_debug("forwarded release event to shell");
+}
+
+pmix_status_t flux_pmix_release(char * alloc_id, json_t *R){
+    pmix_status_t rc = PMIX_SUCCESS;
+    struct alloc *alloc = global_alloc_ctx;
+    assert(R != NULL);
+    assert(json_is_object(R));
+    if(interthread_send_pack (alloc->it,
+                                  "alloc_release",
+                                  "{s:s s:O}",
+                                  "alloc_id", alloc_id,
+                                  "resources", R) < 0) {
+        fprintf (stderr, "error sending alloc_upcall interthread message %s\n", strerror(errno));
+        rc = PMIX_ERROR;
+    }
+    return rc;
+}
 
 void pmix_release_cbfunc (void *data){
     struct alloc_caddy_t *alloc_caddy = (struct alloc_caddy_t *) data;
@@ -347,6 +427,8 @@ struct alloc *alloc_create (flux_shell_t *shell, struct interthread *it)
     alloc->it = it;
     alloc->trace_flag = 1; // stuck on for now
     if (interthread_register (it, "alloc_upcall", alloc_shell_cb, alloc) < 0)
+        goto error;
+    if (interthread_register (it, "alloc_release", release_shell_cb, alloc) < 0)
         goto error;
     global_alloc_ctx = alloc;
     return alloc;

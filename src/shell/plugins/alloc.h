@@ -14,6 +14,7 @@
 #include <pmix.h>
 #include <pmix_server.h>
 #include "interthread.h"
+#include <jansson.h>
 
 /* Create context that allows alloc_server_cb() to work.
  * N.B. ensure pmix thread is not running when create/destroy are called.
@@ -27,6 +28,8 @@ int alloc_server_cb (const pmix_proc_t *client,
                     pmix_alloc_directive_t directive,
                     const pmix_info_t data[], size_t ndata,
                     pmix_info_cbfunc_t cbfunc, void *cbdata);
+
+pmix_status_t flux_pmix_release(char * alloc_id, json_t *R);
 
 #endif // _PX_ALLOC_H
 

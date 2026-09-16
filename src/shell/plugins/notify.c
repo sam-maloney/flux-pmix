@@ -29,6 +29,7 @@
 #include "interthread.h"
 
 #include "notify.h"
+#include "alloc.h"
 
 struct notify {
     flux_shell_t *shell;
@@ -58,6 +59,7 @@ static void notify_shell_cb (const flux_msg_t *msg, void *arg)
     pmix_event_notification_cbfunc_fn_t cbfunc;
     void *cbdata;
     int i;
+    int rc;
     const char *message = NULL;
 
     if (flux_msg_unpack (msg,
@@ -90,9 +92,20 @@ static void notify_shell_cb (const flux_msg_t *msg, void *arg)
                message ? " " : "",
                message ? message : "");
 
+    if(status == PMIX_EXTERNAL_ERR_BASE -1){
+        json_t *R = json_object();
+        json_object_set_new(R, "foo", json_string("bar"));
+        shell_warn ("Calling flux_pmix_release");
+        char *alloc_id = strdup("test");
+        if(0 != (rc = flux_pmix_release(alloc_id, R))){
+            shell_warn ("flux_pmix_release returned %d", rc);
+        }
+    }else{
+        shell_warn ("Not Calling flux_pmix_release");
+    }
+
     if (cbfunc)
         cbfunc (PMIX_EVENT_ACTION_COMPLETE, NULL, 0, NULL, NULL, cbdata);
-
 done:
     codec_info_array_destroy (info, ninfo);
     codec_info_array_destroy (results, nresults);
