@@ -62,20 +62,24 @@ int main(int argc, char *argv[]){
     fflush(NULL);
 
     if(myproc.rank == 1){
-        PMIX_INFO_CREATE(info, 1);
+        PMIX_INFO_CREATE(info, 3);
         fprintf(stderr, "Rank 1\n");
         fflush(NULL);
         PMIX_INFO_LOAD(&info[0], PMIX_ALLOC_ID, "test", PMIX_STRING);
+        PMIX_INFO_LOAD(&info[1], PMIX_ALLOC_NODE_LIST, "n2", PMIX_STRING);
+         PMIX_INFO_LOAD(&info[2], PMIX_ALLOC_CPU_LIST, "1", PMIX_STRING);
         if ((rc = PMIx_Notify_event (event_code,
                                  &myproc,
                                  PMIX_RANGE_RM,
                                  info,
-                                 1,
+                                 3,
                                  NULL,
                                  NULL)) != PMIX_SUCCESS)
         log_msg_exit ("PMIx_Notify_event: %s", PMIx_Error_string (rc));
+        PMIX_INFO_FREE(info, 3);
+    }else{
+        sleep(20);
     }
-    sleep(20);
 
     if (PMIX_SUCCESS != (rc = PMIx_Finalize(NULL, 0))){
         fprintf(stderr, "Error in PMIx_Finalize: %d\n", rc);
