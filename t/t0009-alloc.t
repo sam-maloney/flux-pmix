@@ -17,9 +17,14 @@ test_expect_success 'print pmix library version' '
 # Single-shell barriers do not trigger fence server upcall,
 # so the 1n2p tests are just checking openpmix behavior
 
-test_expect_success 'alloc works' '
-	run_timeout 30 flux run -o verbose=3 \
-		${ALLOC}
+test_expect_success 'alloc extend works' '
+	run_timeout 30 flux run -n 1 -o verbose=2 -o pmi=pmix \
+		${ALLOC} extend
+'
+
+test_expect_success 'alloc release works' '
+	run_timeout 30 flux run -n 2 -o verbose=2 -o pmi=pmix \
+		${ALLOC} release
 '
 
 test_done
