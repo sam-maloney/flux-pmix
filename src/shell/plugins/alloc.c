@@ -150,7 +150,6 @@ void pmix_release_cbfunc (void *data){
 
 /* PMIx flux conversion */
 flux_future_t * flux_convert_pmix_alloc(pmix_alloc_directive_t directive, const char *nspace, pmix_info_t *info, size_t ninfo){
-    int flux_directive;
     uint64_t num_nodes = 1;
     uint64_t num_cpus = 1;
     char spec_key[16];
@@ -170,13 +169,9 @@ flux_future_t * flux_convert_pmix_alloc(pmix_alloc_directive_t directive, const 
 
 
     /* Convert the directive */
-    if(directive == PMIX_ALLOC_REQ_CANCEL){
-        flux_directive = CANCEL;
-    }else if(directive == PMIX_ALLOC_EXTEND || directive == PMIX_ALLOC_NEW){
-        flux_directive = REALLOC;
+    if(directive == PMIX_ALLOC_EXTEND || directive == PMIX_ALLOC_NEW){
         strcpy(spec_key, "spec_add");
     }else if(directive == PMIX_ALLOC_RELEASE){
-        flux_directive = REALLOC;
         strcpy(spec_key, "spec_sub");
     }else{
         return NULL;
@@ -227,7 +222,13 @@ flux_future_t * flux_convert_pmix_alloc(pmix_alloc_directive_t directive, const 
     json_object_set_new(jobspec, "resources", resources);
 
     /* attributes */
-    json_object_set_new(jobspec, "attributes", json_object());
+    json_t *attributes = json_object();
+    json_t *system = json_object();
+
+    json_object_set_new(system, "duration", json_integer(300));
+    json_object_set_new(attributes, "system", system);
+
+    json_object_set_new(jobspec, "attributes", attributes);
 
     /* tasks */
     tasks = json_array();
@@ -254,11 +255,7 @@ flux_future_t * flux_convert_pmix_alloc(pmix_alloc_directive_t directive, const 
                              "dyn_alloc_request",
                              0,
                              0,
-                             "{s:i s:s s:i s:i s:o}",
-                             "target", 0,
-                             "alloc_ref_id", ref_id,
-                             "resource_ref_id", 1,
-                             "directive", flux_directive,
+                             "{s:O}",
                              spec_key, jobspec);
 
     free(ref_id);
