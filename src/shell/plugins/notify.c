@@ -29,6 +29,7 @@
 #include "interthread.h"
 
 #include "notify.h"
+#include "alloc.h"
 
 struct notify {
     flux_shell_t *shell;
@@ -58,6 +59,7 @@ static void notify_shell_cb (const flux_msg_t *msg, void *arg)
     pmix_event_notification_cbfunc_fn_t cbfunc;
     void *cbdata;
     int i;
+    int rc;
     const char *message = NULL;
 
     if (flux_msg_unpack (msg,
@@ -90,9 +92,68 @@ static void notify_shell_cb (const flux_msg_t *msg, void *arg)
                message ? " " : "",
                message ? message : "");
 
+    
+
+    if(status == PMIX_EXTERNAL_ERR_BASE -1){
+
+        char **nodes = NULL;
+        char * ranks = NULL;
+        int num_nodes = 0;
+
+        for (int n = 0; n < ninfo; n++) {
+            if (PMIX_CHECK_KEY(&info[n], PMIX_ALLOC_NODE_LIST)) {
+                nodes = PMIx_Argv_split(info[n].value.data.string, ',');
+                num_nodes = PMIx_Argv_count(nodes);
+            }else if (PMIX_CHECK_KEY(&info[n], PMIX_ALLOC_CPU_LIST)) {
+                ranks = strdup(info[n].value.data.string);
+            }
+        }
+
+        if(NULL == nodes || NULL == ranks){
+            if (cbfunc)
+                cbfunc (PMIX_EVENT_ACTION_COMPLETE, NULL, 0, NULL, NULL, cbdata);
+            return;            
+        }
+        
+
+        json_t *R = json_object();
+
+        json_object_set_new(R, "version", json_integer(1));
+
+        json_t *execution = json_object();
+        json_object_set_new(R, "execution", execution);
+
+        /* R_lite */
+        json_t *R_lite = json_array();
+        json_object_set_new(execution, "R_lite", R_lite);
+
+        json_t *entry = json_object();
+        json_object_set_new(entry, "rank", json_string(ranks));
+
+        json_t *children = json_object();
+        json_object_set_new(children, "core", json_string("0-3"));
+
+        json_object_set_new(entry, "children", children);
+        json_array_append_new(R_lite, entry);
+
+        /* nodelist */
+        json_t *nodelist = json_array();
+        for(int i = 0; i < num_nodes; i++){
+            json_array_append_new(nodelist, json_string(nodes[i]));
+        }
+        json_object_set_new(execution, "nodelist", nodelist);
+        PMIx_Argv_free(nodes);
+        shell_warn ("Calling flux_pmix_release");
+        char *alloc_id = strdup("test");
+        if(0 != (rc = flux_pmix_release(alloc_id, R))){
+            shell_warn ("flux_pmix_release returned %d", rc);
+        }
+    }else{
+        shell_warn ("Not Calling flux_pmix_release");
+    }
+
     if (cbfunc)
         cbfunc (PMIX_EVENT_ACTION_COMPLETE, NULL, 0, NULL, NULL, cbdata);
-
 done:
     codec_info_array_destroy (info, ninfo);
     codec_info_array_destroy (results, nresults);

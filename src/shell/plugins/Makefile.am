@@ -39,7 +39,9 @@ pmix_la_SOURCES = \
 	log.h \
 	log.c \
 	topo.h \
-	topo.c
+	topo.c \
+	alloc.h \
+	alloc.c
 pmix_la_CPPFLAGS = \
 	$(AM_CPPFLAGS) \
 	$(FLUX_CORE_CFLAGS) \

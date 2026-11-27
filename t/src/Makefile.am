@@ -14,6 +14,7 @@ AM_CPPFLAGS = \
 	$(HWLOC_CFLAGS)
 
 check_PROGRAMS = \
+	alloc \
 	barrier \
 	bizcard \
 	version \
@@ -48,6 +49,9 @@ test_ldadd = \
 	$(FLUX_IDSET_LIBS) \
 	$(MPI_LIBS) \
 	$(PMIX_CLIENT_LIBS)
+
+alloc_SOURCES = alloc.c
+alloc_LDADD = $(test_ldadd)
 
 barrier_SOURCES = barrier.c
 barrier_LDADD = $(test_ldadd)

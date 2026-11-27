@@ -47,7 +47,7 @@ int main (int argc, char **argv)
 
     /* Parse args
      */
-    if (!(p = optparse_create ("abort"))
+    if (!(p = optparse_create ("notify"))
         || optparse_add_option_table (p, opts) != OPTPARSE_SUCCESS
         || optparse_set (p, OPTPARSE_USAGE, opt_usage) != OPTPARSE_SUCCESS)
         log_msg_exit ("error setting up option parsing");

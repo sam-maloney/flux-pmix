@@ -54,6 +54,7 @@
 #include "capture.h"
 #include "log.h"
 #include "topo.h"
+#include "alloc.h"
 
 struct px {
     flux_shell_t *shell;
@@ -71,6 +72,7 @@ struct px {
     struct abort *abort;
     struct notify *notify;
     struct dmodex *dmodex;
+    struct alloc *alloc;
     struct query *query;
     const char *wire;       // pmix.wire option, or NULL
     struct capture *capture;
@@ -820,6 +822,11 @@ static int px_init (flux_plugin_t *p,
         return -1;
     }
     server_callbacks.module.direct_modex = dmodex_server_cb;
+    if (!(px->alloc = alloc_create (shell, px->it))) {
+        shell_log_error ("could not create alloc handler");
+        return -1;
+    }
+    server_callbacks.module.allocate = alloc_server_cb;
     if (!(px->query = query_create (shell, px->it))) {
         shell_log_error ("could not create query handler");
         return -1;
